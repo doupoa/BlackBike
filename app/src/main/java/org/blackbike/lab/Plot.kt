@@ -4,7 +4,7 @@ import android.view.View
 import android.content.Context
 import kotlin.math.*
 
-class Plot(ctx:Context,points:List<Pair<Double,Double>>):View(ctx){
+class Plot(ctx:Context,points:List<Pair<Double,Double>>,private val palette:Palette):View(ctx){
     val data=points.filterIndexed{i,_->i%max(1,points.size/2000)==0 || i==points.lastIndex}
     val pen=Paint(Paint.ANTI_ALIAS_FLAG)
     override fun onDraw(c:Canvas){
@@ -18,8 +18,8 @@ class Plot(ctx:Context,points:List<Pair<Double,Double>>):View(ctx){
             val b=(height/2-(p.second-y-dy/2)*sy).toFloat()
             if(i==0)path.moveTo(a,b) else path.lineTo(a,b)
         }
-        pen.style=Paint.Style.STROKE;pen.strokeWidth=k*2;pen.color=Color.rgb(156,255,120);c.drawPath(path,pen)
-        pen.style=Paint.Style.FILL;pen.textSize=13*k;pen.color=Color.LTGRAY
+        pen.style=Paint.Style.STROKE;pen.strokeWidth=k*2;pen.color=palette.accent;c.drawPath(path,pen)
+        pen.style=Paint.Style.FILL;pen.textSize=13*k;pen.color=palette.secondary
         c.drawText("%.1f".format(y+dy),0f,k*15,pen);c.drawText("%.1f".format(y),0f,height-k*4,pen)
     }
 }

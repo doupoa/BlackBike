@@ -98,11 +98,11 @@ private fun Activity.saveMap(image:Bitmap){
 }
 
 // One bitmap for overview, pinch zoom and saving. Zooming never requests map tiles.
-private class ZoomMap(val owner:Activity,val bitmap:Bitmap):View(owner){
+private class ZoomMap(val owner:Activity,val bitmap:Bitmap,night:Boolean):View(owner){
     private var zoom=1f
     private var x=0f
     private var y=0f
-    private val brush=Paint(Paint.FILTER_BITMAP_FLAG)
+    private val brush=Paint(Paint.FILTER_BITMAP_FLAG).apply{if(night)alpha=115}
     private val scale get()=min(width.toFloat()/bitmap.width,height.toFloat()/bitmap.height)*zoom
     private fun move(dx:Float,dy:Float){
         val w=max(0f,(bitmap.width*scale-width)/2)
@@ -133,18 +133,18 @@ private class ZoomMap(val owner:Activity,val bitmap:Bitmap):View(owner){
     }
 }
 
-private fun Activity.openMap(bmp:Bitmap){
+private fun Activity.openMap(bmp:Bitmap,palette:Palette){
     val d=Dialog(this,android.R.style.Theme_Material_NoActionBar)
     val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.BLACK)}
     val bar=LinearLayout(this)
     fun action(label:String,fn:()->Unit){
         bar.addView(TextView(this).apply{
-            text=label;textSize=16f;gravity=Gravity.CENTER;setTextColor(Color.WHITE)
+            text=label;textSize=16f;gravity=Gravity.CENTER;setTextColor(palette.main)
             setOnClickListener{fn()}
         },LinearLayout.LayoutParams(0,-1,1f))
     }
     action("关闭"){d.dismiss()};action("保存到相册"){saveMap(bmp)}
-    panel.addView(ZoomMap(this,bmp),LinearLayout.LayoutParams(-1,0,1f))
+    panel.addView(ZoomMap(this,bmp,palette.night),LinearLayout.LayoutParams(-1,0,1f))
     panel.addView(bar,-1,(60*resources.displayMetrics.density).toInt())
     panel.setOnApplyWindowInsetsListener{v,insets->
         val b=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
@@ -154,8 +154,9 @@ private fun Activity.openMap(bmp:Bitmap){
 }
 
 fun Activity.routeImage(key:String,imperial:Boolean,make:()->MapLine):FrameLayout{
-    val panel=FrameLayout(this)
-    val hint=TextView(this).apply{gravity=Gravity.CENTER;text="正在绘制路线…";setTextColor(Color.LTGRAY)}
+    val palette=Palette(getSharedPreferences("local",0).getBoolean("night",false))
+    val panel=FrameLayout(this).apply{setBackgroundColor(Color.BLACK)}
+    val hint=TextView(this).apply{gravity=Gravity.CENTER;text="正在绘制路线…";setTextColor(palette.secondary)}
     panel.addView(hint,-1,-1)
     thread{
         val result=runCatching{
@@ -171,7 +172,8 @@ fun Activity.routeImage(key:String,imperial:Boolean,make:()->MapLine):FrameLayou
             panel.addView(ImageView(this).apply{
                 scaleType=ImageView.ScaleType.FIT_CENTER;setImageBitmap(bmp)
                 contentDescription="路线图，点按放大，长按保存到相册"
-                setOnClickListener{openMap(bmp)}
+                if(palette.night)imageAlpha=115
+                setOnClickListener{openMap(bmp,palette)}
                 setOnLongClickListener{saveMap(bmp);true}
             },-1,-1)
         }

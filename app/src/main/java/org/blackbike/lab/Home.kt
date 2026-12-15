@@ -10,8 +10,13 @@ import kotlin.concurrent.thread
 import java.util.Locale
 
 open class Home:Activity(){
-    val mint=Color.rgb(156,255,120)
-    val gray=Color.rgb(164,178,182)
+    private lateinit var palette:Palette
+    private val mint get()=palette.accent
+    private val gray get()=palette.secondary
+    private fun setNight(checked:Boolean){
+        pref.edit().putBoolean("night",checked).apply()
+        palette=Palette(checked)
+    }
     private val vault by lazy{Vault(this)}
     private val gps by lazy{getSystemService(LocationManager::class.java)!!}
     private val h=Handler(Looper.getMainLooper())
@@ -50,7 +55,7 @@ open class Home:Activity(){
     }
     override fun onCreate(state:Bundle?){
         super.onCreate(state)
-
+        palette=Palette(pref.getBoolean("night",false))
 
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         if(this is Records){showHistory();return}
@@ -87,9 +92,9 @@ open class Home:Activity(){
     private fun button(t:String,bright:Boolean=false,action:()->Unit){
         val b=Button(this).apply{
             text=t;isAllCaps=false;textSize=16f;minHeight=dp(50)
-            setTextColor(if(bright)Color.BLACK else Color.WHITE)
+            setTextColor(if(bright)Color.BLACK else palette.main)
             background=android.graphics.drawable.GradientDrawable().apply{
-                setColor(if(bright)mint else Color.rgb(28,34,36));cornerRadius=dp(14).toFloat()
+                setColor(if(bright)mint else palette.button);cornerRadius=dp(14).toFloat()
             }
             setOnClickListener{action()}
         }
@@ -106,7 +111,7 @@ open class Home:Activity(){
         }
         setContentView(ScrollView(this).apply{setBackgroundColor(Color.BLACK);setPadding(0,dp(37),0,dp(20));isFillViewport=true;addView(box)})
 
-        if(title.isNotEmpty())label(title,27,Color.WHITE)
+        if(title.isNotEmpty())label(title,27,palette.main)
         note=label("",14)
     }
     private fun message(s:String){if(screen==null && ::note.isInitialized){note.visibility=if(s.isEmpty())View.GONE else View.VISIBLE;note.text=s} else Toast.makeText(this,s,0).show()}
@@ -149,7 +154,7 @@ open class Home:Activity(){
         for((i,f) in fields.withIndex()){
             val top=i==0;val bottom=i==fields.lastIndex
             val name=when{top->"起";bottom->"终";else->i.toString()}
-            val tint=when{top->mint;bottom->Color.rgb(255,115,109);else->Color.rgb(192,166,255)}
+            val tint=when{palette.night->mint;top->mint;bottom->Color.rgb(255,115,109);else->Color.rgb(192,166,255)}
             val row=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
             row.addView(txt(name,15,tint).apply{gravity=Gravity.CENTER},dp(29),dp(48))
             val caption=if(f.gps)"我的位置" else f.text
@@ -157,7 +162,7 @@ open class Home:Activity(){
                 setSingleLine();ellipsize=android.text.TextUtils.TruncateAt.END
                 gravity=Gravity.CENTER_VERTICAL;setOnClickListener{editor()}
             }else EditText(this).apply{
-                textSize=16f;setSingleLine();setTextColor(Color.WHITE);setHintTextColor(gray)
+                textSize=16f;setSingleLine();setTextColor(palette.main);setHintTextColor(gray)
                 setBackgroundColor(Color.TRANSPARENT)
                 setPadding(dp(4),0,dp(4),0)
                 hint=when{top->"输入起点";bottom->"输入终点";else->"输入途经点"}
@@ -179,7 +184,7 @@ open class Home:Activity(){
                 if(!top && !bottom)row.addView(key("移除",46){fields.removeAt(i);editor()})
                 else if(!f.gps)row.addView(key("定位",46){f.gps=true;f.text="";f.place=null;editor()})
             }
-            if(i>0)column.addView(View(this).apply{setBackgroundColor(Color.rgb(46,55,54))},-1,dp(1))
+            if(i>0)column.addView(View(this).apply{setBackgroundColor(palette.divider)},-1,dp(1))
             column.addView(row)
         }
         inputs.addView(key("互换",52){
@@ -487,13 +492,16 @@ open class Home:Activity(){
         val ride=Trip.live
         currentRide=ride
         if(resume && !finishPending)ride?.resumeRide()
-        val v=Meter(this,false)
+        val v=Meter(this,false,palette)
         if(Build.VERSION.SDK_INT>=35)v.requestedFrameRate=1f
         val root=LinearLayout(this).apply{orientation=1;setBackgroundColor(Color.BLACK);setPadding(dp(16),dp(36),dp(16),dp(26))}
         fun control(t:String,icon:String,bright:Boolean=false,action:()->Unit)=LinearLayout(this).apply{
             gravity=Gravity.CENTER
-            val ink=if(bright)Color.BLACK else mint
-            if(bright)background=android.graphics.drawable.GradientDrawable().apply{setColor(mint);cornerRadius=dp(30).toFloat()}
+            val ink=if(bright && !palette.night)Color.BLACK else mint
+            if(bright)background=android.graphics.drawable.GradientDrawable().apply{
+                if(palette.night){setColor(Color.BLACK);setStroke(dp(1),palette.secondary)}else setColor(mint)
+                cornerRadius=dp(30).toFloat()
+            }
             addView(hero(icon,ink,if(bright)23 else 20))
             addView(txt(t,18,ink).apply{setPadding(dp(7),0,0,0);if(bright)typeface=Typeface.DEFAULT_BOLD})
             setOnClickListener{if(!Trip.restoring && !Trip.closing)action()}
@@ -537,7 +545,7 @@ open class Home:Activity(){
         val content=stack().apply{
             setPadding(dp(22),dp(23),dp(22),dp(17))
             background=android.graphics.drawable.GradientDrawable().apply{
-                setColor(Color.rgb(18,23,23));cornerRadius=dp(25).toFloat()
+                setColor(palette.surface);cornerRadius=dp(25).toFloat()
             }
         }
         content.addView(txt(tr("骑行已暂停","Ride paused"),23))
@@ -545,12 +553,13 @@ open class Home:Activity(){
         val actions=LinearLayout(this)
         fun circle(icon:String,title:String,color:Int,hold:Boolean,run:()->Unit){
             val column=stack().apply{gravity=Gravity.CENTER_HORIZONTAL}
-            val key=hero(icon,Color.WHITE,78).apply{
+            val key=hero(icon,palette.main,78).apply{
                 importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
                 contentDescription=title
                 setPadding(dp(17),dp(17),dp(17),dp(17))
                 background=android.graphics.drawable.GradientDrawable().apply{
-                    shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(color)
+                    shape=android.graphics.drawable.GradientDrawable.OVAL
+                    if(palette.night){setColor(palette.button);setStroke(dp(1),palette.main)}else setColor(color)
                 }
                 if(hold){
                     setOnLongClickListener{run();true}
@@ -567,7 +576,7 @@ open class Home:Activity(){
         }
         content.addView(actions,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(26);bottomMargin=dp(23)})
         fun row(name:String,text:String,click:()->Unit){
-            content.addView(View(this).apply{setBackgroundColor(Color.rgb(50,60,59))},-1,dp(1))
+            content.addView(View(this).apply{setBackgroundColor(palette.divider)},-1,dp(1))
             val r=LinearLayout(this).apply{
                 gravity=Gravity.CENTER_VERTICAL;addView(hero(name,mint,22))
                 addView(txt(text,16).apply{setPadding(dp(13),0,0,0)},LinearLayout.LayoutParams(0,-2,1f))
@@ -576,22 +585,15 @@ open class Home:Activity(){
             }
             content.addView(r,-1,dp(50))
         }
-        content.addView(View(this).apply{setBackgroundColor(Color.rgb(50,60,59))},-1,dp(1))
-        content.addView(Switch(this).apply{
-            text=tr("静音","Mute")
-            textSize=16f
-            setTextColor(Color.WHITE)
-            gravity=Gravity.CENTER_VERTICAL
-            val icon=getDrawable(resources.getIdentifier("hero_speaker_x_mark","drawable",packageName))!!.mutate()
-            icon.setTint(mint)
-            icon.setBounds(0,0,dp(22),dp(22))
-            setCompoundDrawablesRelative(icon,null,null,null)
-            compoundDrawablePadding=dp(13)
-            val states=arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf())
-            thumbTintList=android.content.res.ColorStateList(states,intArrayOf(mint,Color.LTGRAY))
-            trackTintList=android.content.res.ColorStateList(states,intArrayOf(Color.rgb(73,126,57),Color.rgb(72,80,81)))
-            isChecked=t.muted
-            setOnCheckedChangeListener{_,checked->if(checked!=t.muted)t.toggleMute()}
+        content.addView(View(this).apply{setBackgroundColor(palette.divider)},-1,dp(1))
+        content.addView(toggle(tr("静音","Mute"),"speaker_x_mark",t.muted){checked->
+            if(checked!=t.muted)t.toggleMute()
+        },-1,dp(50))
+        content.addView(View(this).apply{setBackgroundColor(palette.divider)},-1,dp(1))
+        content.addView(nightSwitch{
+            // Redraw with the new colors without resuming the timer or GPS.
+            d.dismiss()
+            dash(false)
         },-1,dp(50))
         t.engine?.let{e->
             row("map",tr("查看路线","View route")){
@@ -633,7 +635,7 @@ open class Home:Activity(){
             val content=stack().apply{
                 setPadding(dp(19),dp(18),dp(19),dp(16))
                 background=android.graphics.drawable.GradientDrawable().apply{
-                    setColor(Color.rgb(18,23,23));cornerRadius=dp(23).toFloat()
+                    setColor(palette.surface);cornerRadius=dp(23).toFloat()
                 }
             }
             content.addView(txt("离线中文音色",22))
@@ -643,10 +645,10 @@ open class Home:Activity(){
             val captions=mutableListOf<TextView>()
             val selected=pref.getString("voice","")
             for((i,v) in list.withIndex()){
-                content.addView(View(this).apply{setBackgroundColor(Color.rgb(50,60,59))},-1,dp(1))
+                content.addView(View(this).apply{setBackgroundColor(palette.divider)},-1,dp(1))
                 val opt=stack()
                 opt.setPadding(0,dp(7),0,dp(8))
-                opt.addView(txt("${i+1}   ${v.description()}",16,Color.WHITE))
+                opt.addView(txt("${i+1}   ${v.description()}",16,palette.main))
                 val summary="${v.locale.toLanguageTag()} · ${v.name} · 品质 ${v.quality} · 延时等级 ${v.latency}"
                 val meta=txt(summary,12,gray)
                 opt.addView(meta)
@@ -683,6 +685,23 @@ open class Home:Activity(){
             }
         }
     }
+    private fun toggle(title:String,iconName:String,on:Boolean,change:(Boolean)->Unit)=Switch(this).apply{
+        text=title;textSize=16f;setTextColor(palette.main)
+        gravity=Gravity.CENTER_VERTICAL
+        val icon=getDrawable(resources.getIdentifier("hero_"+iconName,"drawable",packageName))!!.mutate()
+        icon.setTint(mint);icon.setBounds(0,0,dp(22),dp(22))
+        setCompoundDrawablesRelative(icon,null,null,null)
+        compoundDrawablePadding=dp(13)
+        val states=arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf())
+        thumbTintList=android.content.res.ColorStateList(states,intArrayOf(mint,if(palette.night)palette.tick else Color.LTGRAY))
+        val track=if(palette.night)intArrayOf(palette.divider,palette.arc) else intArrayOf(Color.rgb(73,126,57),Color.rgb(72,80,81))
+        trackTintList=android.content.res.ColorStateList(states,track)
+        isChecked=on
+        setOnCheckedChangeListener{_,checked->change(checked)}
+    }
+    private fun nightSwitch(redraw:()->Unit)=toggle(tr("暗光模式","Night mode"),"moon",palette.night){
+        setNight(it);redraw()
+    }
     private fun more(){
         mode="more";page(tr("软件设置","Settings"))
         message("")
@@ -690,6 +709,13 @@ open class Home:Activity(){
             pref.edit().putBoolean("miles",!pref.getBoolean("miles",false)).apply();more()
         }
         button("语言 / Language · "+tr("中文","English")){pref.edit().putBoolean("english",!en).apply();more()}
+        val night=nightSwitch{more()}.apply{
+            setPadding(dp(18),0,dp(18),0)
+            background=android.graphics.drawable.GradientDrawable().apply{
+                setColor(palette.button);cornerRadius=dp(14).toFloat()
+            }
+        }
+        box.addView(night,LinearLayout.LayoutParams(-1,dp(52)).apply{topMargin=dp(9)})
         button(tr("选择播报音色","Chinese offline voice")){voices()}
         button(tr("高德 Web 服务 Key","AMap Web Key")){settings()}
         button(tr("骑行记录与导出","History & export")){history()}
@@ -727,11 +753,11 @@ open class Home:Activity(){
             "使用高德 Web 服务时，搜索会发送关键词，分段规划会发送每段起终点，加载底图会发送地图中心与缩放级别。导航播报使用系统离线中文音色。",
             "AMap receives search terms, leg endpoints, or a map center and zoom level. Voice guidance uses offline Chinese speech from Android."
         ))
-        label(tr("开源组件与许可","Open source licenses"),18,Color.WHITE)
+        label(tr("开源组件与许可","Open source licenses"),18,palette.main)
         fun license(name:String,file:String){
             button(name){
                 val terms=assets.open(file).bufferedReader().use{it.readText()}
-                val body=txt(terms,13,Color.WHITE).apply{setPadding(dp(20),dp(12),dp(20),dp(12));setTextIsSelectable(true)}
+                val body=txt(terms,13,palette.main).apply{setPadding(dp(20),dp(12),dp(20),dp(12));setTextIsSelectable(true)}
                 AlertDialog.Builder(this).setTitle(name).setView(ScrollView(this).apply{addView(body)})
                     .setPositiveButton(tr("关闭","Close"),null).show()
             }
@@ -757,13 +783,13 @@ open class Home:Activity(){
         val frame=LinearLayout(this).apply{
             orientation=1;setPadding(dp(14),dp(13),dp(14),dp(13))
             background=android.graphics.drawable.GradientDrawable().apply{
-                cornerRadius=dp(16).toFloat();setColor(Color.rgb(12,16,16));setStroke(dp(1),Color.rgb(46,55,54))
+                cornerRadius=dp(16).toFloat();setColor(if(palette.night)palette.surface else Color.rgb(12,16,16));setStroke(dp(1),palette.divider)
             }
             addView(child,LinearLayout.LayoutParams(-1,height))
         }
         box.addView(frame,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
     }
-    private fun txt(t:String,size:Int=15,col:Int=Color.WHITE)=TextView(this).apply{
+    private fun txt(t:String,size:Int=15,col:Int=palette.main)=TextView(this).apply{
         text=t;textSize=size.toFloat();setTextColor(col);setPadding(0,dp(3),0,dp(3))
         if(size>=19)typeface=Typeface.DEFAULT_BOLD
     }
@@ -835,7 +861,7 @@ open class Home:Activity(){
                     rides.forEach{r->
                         val date=r.date.format(java.time.format.DateTimeFormatter.ofPattern("MM/dd   HH:mm"))
                         val item=stack();item.setPadding(0,dp(11),0,dp(8))
-                        rows.addView(View(this).apply{setBackgroundColor(Color.rgb(44,51,50))},-1,dp(1))
+                        rows.addView(View(this).apply{setBackgroundColor(palette.divider)},-1,dp(1))
                         item.addView(txt("${km(r.end.distance)}     $date    ›",18,mint))
                         item.addView(txt(seconds(r.end.sec)+"     "+speed(r.end.distance,r.end.sec)+if(r.end.event=="end")"" else "  未完成",14,gray))
                         item.setOnClickListener{startActivity(Intent(this,Details::class.java).putExtra("file",r.file.name))}
@@ -860,7 +886,7 @@ open class Home:Activity(){
             val pts=data.filter{it.lat!=null && it.lon!=null}
             fun chart(title:String,points:List<Pair<Double,Double>>){
                 val card=stack();card.addView(txt(title,16,mint))
-                if(points.size>=2)card.addView(Plot(this,points),-1,dp(144)) else card.addView(txt("数据不足",14,gray))
+                if(points.size>=2)card.addView(Plot(this,points,palette),-1,dp(144)) else card.addView(txt("数据不足",14,gray))
                 block(card)
             }
             if(pts.size>=2){
@@ -878,10 +904,10 @@ open class Home:Activity(){
             row("分段","用时","累计",mint)
             var boundary=unit;var previous=0L
             for(s in pts)while(s.distance>=boundary){
-                row("%.0f $u".format(boundary/unit),seconds(s.sec-previous),seconds(s.sec),Color.WHITE)
+                row("%.0f $u".format(boundary/unit),seconds(s.sec-previous),seconds(s.sec),palette.main)
                 previous=s.sec;boundary+=unit
             }
-            if(last.distance>boundary-unit)row(km(last.distance+unit-boundary),seconds(last.sec-previous),seconds(last.sec),Color.WHITE)
+            if(last.distance>boundary-unit)row(km(last.distance+unit-boundary),seconds(last.sec-previous),seconds(last.sec),palette.main)
             row("总耗时","",seconds(last.sec),mint)
             block(split)
             button("导出本次 GPX + CSV"){export(listOf(f),true)}
@@ -891,18 +917,19 @@ open class Home:Activity(){
 }
 class Records:Home()
 class Details:Home()
-class Meter(ctx:Context,val demo:Boolean):View(ctx){
+class Meter(ctx:Context,val demo:Boolean,private val palette:Palette):View(ctx){
+    private val heightReader=MeterHeight(ctx.applicationContext)
     var standby:Location?=null
     var gpsText="正在准备定位"
     val compass=Compass(ctx)
     private val pen=Paint(Paint.ANTI_ALIAS_FLAG).apply{textAlign=Paint.Align.CENTER}
-    private val green=Color.rgb(156,255,120)
-    private val gray=Color.rgb(158,175,178)
+    private val green=palette.accent
+    private val gray=palette.secondary
     override fun onDraw(c:Canvas){
         c.drawColor(Color.BLACK)
         val scale=minOf(width/360f,height/740f)
         c.translate(width/2f,(height-740*scale)/2);c.scale(scale,scale)
-        fun line(text:String,y:Int,size:Int,col:Int=Color.WHITE,x:Int=0,max:Int=328){
+        fun line(text:String,y:Int,size:Int,col:Int=palette.main,x:Int=0,max:Int=328){
             pen.color=col;pen.textSize=size.toFloat();pen.isFakeBoldText=size>=26
             val w=pen.measureText(text)
             if(w>max)pen.textSize*=max/w
@@ -924,7 +951,7 @@ class Meter(ctx:Context,val demo:Boolean):View(ctx){
         val target=if(demo)35.0 else if(ok)e?.forwardBearing() else null
         val delta=if(heading!=null && target!=null)angleDelta(target,heading) else null
         val warn=delta!=null && (trip?.direction?.warning==true && bearing!=null || bearing==null && kotlin.math.abs(delta)>=65 && (e?.gap?:0.0)>32)
-        val amber=Color.rgb(255,183,75)
+        val amber=palette.warning
         val direction=when{heading==null->"罗盘待校准";else->(if(bearing!=null)"航向 " else if(trip?.declination==null)"磁北 " else "朝向 ")+compassName(heading)}
 
         val info=when{
@@ -938,20 +965,25 @@ class Meter(ctx:Context,val demo:Boolean):View(ctx){
         val sp=if(demo)"23.6" else speedText(fix?.let{if(it.hasSpeed())it.speed*3.6*factor else 0.0})
         val nav=demo || e!=null
         fun rule(x:Float,y:Float,x2:Float,y2:Float){
-            pen.color=Color.rgb(58,69,65);pen.strokeWidth=1f;c.drawLine(x,y,x2,y2,pen)
+            pen.color=palette.divider;pen.strokeWidth=1f;c.drawLine(x,y,x2,y2,pen)
         }
         val gps=when{demo->"模拟";trip==null->gpsText;trip.failed->"存储失败";fix==null->"GPS 搜索中";else->"GPS ±${fix.accuracy.toInt()} m"}
         line(gps,27,15,green,-85,158)
-        line(if(nav)direction else java.text.SimpleDateFormat("HH:mm",Locale.US).format(java.util.Date()),27,16,Color.WHITE,86,164)
+        val header=if(nav)info else java.text.SimpleDateFormat("HH:mm",Locale.US).format(java.util.Date())
+        line(header,27,16,if(warn)amber else palette.main,86,164)
         rule(-171f,48f,171f,48f)
+        val elevation=heightReader.read(fix)?.label(miles,eng)?:((if(eng)"Alt" else "海拔")+" -- "+if(miles)"ft" else "m")
+        val baseline=if(nav)82 else 98
+        line(direction,baseline,if(heading==null)18 else 22,palette.main,-86,155)
+        rule(0f,baseline-21f,0f,baseline+4f)
+        line(elevation,baseline,22,palette.main,86,155)
         if(!nav){
-            line(direction,98,if(heading==null)18 else 23,Color.WHITE)
             if(heading!=null){
                 for(tick in headingTicks(heading)){
                     val theta=Math.toRadians(tick.offset)
                     val r=if(tick.degree%15==0)181 else 173
                     val x=kotlin.math.sin(theta);val y=kotlin.math.cos(theta)
-                    pen.color=if(tick.degree%45==0)green else if(tick.degree%15==0)Color.WHITE else Color.rgb(83,100,97)
+                    pen.color=if(tick.degree%45==0)green else if(tick.degree%15==0)palette.main else palette.tick
                     pen.strokeWidth=if(tick.degree%15==0)2f else 1f
                     c.drawLine((164*x).toFloat(),(354-164*y).toFloat(),(r*x).toFloat(),(354-r*y).toFloat(),pen)
                     if(tick.degree%15==0 && kotlin.math.abs(tick.offset)<=54){
@@ -964,25 +996,23 @@ class Meter(ctx:Context,val demo:Boolean):View(ctx){
             pen.color=green
             c.drawPath(Path().apply{moveTo(0f,179f);lineTo(-6f,165f);lineTo(6f,165f);close()},pen)
             val arc=RectF(-158f,196f,158f,512f)
-            pen.style=Paint.Style.STROKE;pen.strokeWidth=5f;pen.color=Color.rgb(40,52,46)
+            pen.style=Paint.Style.STROKE;pen.strokeWidth=5f;pen.color=palette.arc
             c.drawArc(arc,196f,148f,false,pen)
             pen.color=green
             c.drawArc(arc,196f,148f*((fix?.speed?:0f)*3.6f/45f).coerceIn(0f,1f),false,pen)
             pen.style=Paint.Style.FILL
-        }else{
-            line(info,77,14,if(warn)amber else gray)
         }
         when{
             !nav->Unit
             !demo && fix==null->line("等待 GPS 校正路线",205,24)
             !ok->{
-                line(if(e!!.misses>=4)"偏离路线" else "正在匹配路线",175,32,Color.YELLOW)
+                line(if(e!!.misses>=4)"偏离路线" else "正在匹配路线",175,32,if(palette.night)amber else Color.YELLOW)
                 if(e.error.isFinite())line("距路线 "+dist(e.error),220,19)
             }
             !demo && e?.arrived==true->line("已到达终点附近",190,32,green)
             warn && bearing!=null->{
                 line("核对方向",169,36,amber)
-                line(info,228,28,Color.WHITE)
+                line(info,228,28,palette.main)
                 line("请停车后查看路线",270,16,gray)
             }
             else->{
@@ -993,7 +1023,7 @@ class Meter(ctx:Context,val demo:Boolean):View(ctx){
                     turn=="终点"->"◎"
                     else->"↑"
                 }
-                line(if(close)arrow else "↑",if(close)192 else 156,if(close)122 else 80,green)
+                line(if(close)arrow else "↑",if(close)198 else 171,if(close)108 else 80,green)
                 line(if(demo)"120 米" else dist(e!!.gap),if(close)263 else 215,if(close)54 else 40)
                 line((if(close)"" else "之后  ")+turn+"  "+(if(demo)"滨河路" else e!!.next.road.take(13)),if(close)306 else 260,21)
             }
@@ -1003,7 +1033,7 @@ class Meter(ctx:Context,val demo:Boolean):View(ctx){
         for(y in listOf(470f,568f,666f))rule(-171f,y,171f,y)
         rule(0f,470f,0f,666f)
         fun pair(x:Int,v:String,k:String,y:Int){
-            line(v,y,31,Color.WHITE,x,155);line(k,y+29,15,gray,x)
+            line(v,y,31,palette.main,x,155);line(k,y+29,15,gray,x)
         }
         pair(-84,if(demo)"16.82" else "%.2f".format((trip?.distance?:0.0)*factor/1000),(if(eng)"Distance " else "里程 ")+(if(miles)"mi" else "km"),523)
         pair(84,if(demo)"00:48:16" else seconds(trip?.elapsed?:0),if(eng)"Time" else "骑行时长",523)
