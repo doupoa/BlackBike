@@ -25,7 +25,7 @@ data class Pt(val x:Double,val y:Double){
 }
 data class Cue(val i:Int,val action:String,val road:String="")
 data class Place(val name:String,val p:Pt)
-class Track(val pts:List<Pt>, turns:List<Cue> = emptyList(),val dest:Place?=null){
+class Track(val pts:List<Pt>, turns:List<Cue> = emptyList(),val dest:Place?=null,val vias:List<Via> = emptyList()){
     val sum=DoubleArray(pts.size)
     val cues=mutableListOf<Cue>()
     init{
@@ -53,13 +53,17 @@ class NavEngine(val track:Track){
     var misses=0
     var arrived=false
     var matched=false
+    val pendingVia get()=track.vias.firstOrNull{track.sum[it.index]>progress+0.1}
     val next get()=track.cues.firstOrNull {track.sum[it.i]+4>progress}?:track.cues.last()
     val left get()=track.sum.last()-progress
     val gap get()=max(0.0,track.sum[next.i]-progress)
     fun feed(p:Pt,accuracy:Double,bearing:Double?=null){
         if(accuracy>35 || arrived)return
         var best=Double.MAX_VALUE; var at=0.0; var err=best
-        for(i in 1..track.pts.lastIndex){
+        val via=pendingVia
+        val limit=via?.index?:track.pts.lastIndex
+        val passed=track.vias.lastOrNull{it.index<limit}?.index?:0
+        for(i in passed+1..limit){
             val a=track.pts[i-1]; val b=track.pts[i]
             val x=a.east(b); val y=a.north(b); val l=x*x+y*y
             if(l<0.01)continue
@@ -75,8 +79,12 @@ class NavEngine(val track:Track){
         if(err>max(32.0,accuracy*1.7)){misses++;return}
         misses=0
         if(!matched || at>progress-10 || progress-at>45) progress=at
+        if(via!=null && track.sum[limit]-progress<20){
+            // A projection clamped to the endpoint can still be outside the arrival radius.
+            progress=if(p.dist(track.pts[limit])<25)track.sum[limit] else min(progress,track.sum[limit]-0.5)
+        }
         matched=true
-        arrived=left<22 && p.dist(track.pts.last())<24 && accuracy<=20
+        arrived=pendingVia==null && left<22 && p.dist(track.pts.last())<24 && accuracy<=20
     }
 }
 fun meters(v:Double)=if(v>=1000) "%.2f km".format(Locale.US,v/1000) else "${v.roundToInt()} 米"

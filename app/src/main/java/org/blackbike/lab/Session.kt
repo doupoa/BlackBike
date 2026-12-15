@@ -39,6 +39,8 @@ class SessionStore(val dir:File){
                 writeUTF(d.name.take(2048));writeDouble(d.p.x);writeDouble(d.p.y)
                 writeInt(track.cues.size)
                 for(c in track.cues){writeInt(c.i);writeUTF(c.action.take(300));writeUTF(c.road.take(500))}
+                writeInt(track.vias.size)
+                for(v in track.vias){writeInt(v.index);writeUTF(v.place.name.take(2048));writeDouble(v.place.p.x);writeDouble(v.place.p.y)}
             }
         }
     }
@@ -48,7 +50,10 @@ class SessionStore(val dir:File){
         if(!it.readBoolean())return Track(points)
         val d=Place(it.readUTF(),Pt(it.readDouble(),it.readDouble()))
         val cues=List(it.readInt().also{n->require(n in 0..100000)}){_->Cue(it.readInt(),it.readUTF(),it.readUTF())}
-        Track(points,cues,d)
+        val vias=if(it.available()==0)emptyList() else List(it.readInt().also{n->require(n in 0..points.size)}){_->
+            Via(it.readInt().also{i->require(i in 1 until points.lastIndex)},Place(it.readUTF(),Pt(it.readDouble(),it.readDouble())))
+        }
+        Track(points,cues,d,vias)
     }
     fun save(s:Checkpoint)=write(snapshot){
         writeLong(s.id);writeLong(s.time);writeLong(s.elapsed);writeDouble(s.distance);writeDouble(s.moving)

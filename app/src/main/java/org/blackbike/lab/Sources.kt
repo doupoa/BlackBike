@@ -86,6 +86,24 @@ object Amap{
     }
     fun plan(key:String,start:Pt,end:Place)=decode(get(key,"direction/bicycling","origin" to start.str(),
         "destination" to end.p.str(),"show_fields" to "navi,polyline,cost"),end)
+    fun itinerary(key:String,start:Pt,stops:List<Place>,cancelled:()->Boolean={false}):Track{
+        val legs=mutableListOf<Track>()
+        var origin=start
+        var nextAt=0L
+        for((i,end) in stops.withIndex()){
+            if(origin.dist(end.p)<4)throw Problem("第 ${i+1} 段起终点太近，请调整地点")
+            while(true){
+                if(cancelled())throw InterruptedException()
+                val wait=nextAt-clock()
+                if(wait<=0)break
+                Thread.sleep(minOf(200L,wait))
+            }
+            legs.add(plan(key,origin,end))
+            nextAt=clock()+2000L
+            origin=end.p
+        }
+        return mergeLegs(legs)
+    }
     fun decode(data:JSONObject,end:Place):Track{
         val paths=data.optJSONObject("route")?.optJSONArray("paths")
         val steps=paths?.optJSONObject(0)?.optJSONArray("steps")?:throw Problem("未找到骑行路线，请换个起终点")

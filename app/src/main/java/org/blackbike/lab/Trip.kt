@@ -281,17 +281,18 @@ class Trip:Service(),LocationListener{
     }
     fun replan(){
         val e=engine?:return
-        val dest=e.track.dest?:return
+        val next=e.pendingVia
+        if(e.track.dest==null)return
         val start=last?.takeIf{it.fresh()}?.point()?.gcj()?:return
         if(busy)return
         busy=true;status="正在重新规划"
         thread{
-            val plan=runCatching{Amap.plan(Vault(this).key(),start,dest)}
+            val plan=runCatching{e.track.reroute(start,next){p,goal->Amap.plan(Vault(this).key(),p,goal)}}
             h.post{
                 if(live===this && engine===e && !ending){
                     busy=false;retry=clock()+45000
                     plan.onSuccess{
-                        if(e.misses>0){engine=NavEngine(it);direction=DirectionCheck();spoken="";checkpoint(true);say("路线已更新")}
+                        if(!paused && e.misses>0 && next==e.pendingVia){engine=NavEngine(it);direction=DirectionCheck();spoken="";checkpoint(true);say("路线已更新")}
                         status=""
                     }.onFailure{status=it.short()}
                 }

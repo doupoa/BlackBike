@@ -18,15 +18,15 @@ open class Home:Activity(){
     private lateinit var box:LinearLayout
     private lateinit var note:TextView
     private var pending:(()->Unit)?=null
-    private var gen=0
+    @Volatile private var gen=0
 
     private var active=false
-    private var manual:Pt?=null
     private var fromLab=false
 
     private var start:Place?=null
     private var demo=false
     private var screen:View?=null
+    private var destinationControl:View?=null
     private val fine="android.permission.ACCESS_FINE_LOCATION"
     private val pref by lazy{getSharedPreferences("local",0)}
     private val en get()=pref.getBoolean("english",false)
@@ -42,6 +42,7 @@ open class Home:Activity(){
                 pauseDialog?.dismiss();finishPending=false;dash(false);return
             }
             if(live?.paused==true && !live.ending && pauseDialog?.isShowing!=true)manage()
+            destinationControl?.visibility=if(live?.engine==null)View.VISIBLE else View.GONE
             if(listening)updateGps()
             screen?.invalidate()
             h.postDelayed(this,1000)
@@ -96,7 +97,7 @@ open class Home:Activity(){
     }
     private fun page(title:String){
         signal=null;bar=null;h.removeCallbacks(countdown)
-        gen++;target.clear();(screen as? Meter)?.compass?.stop();screen=null;demo=false
+        gen++;target.clear();(screen as? Meter)?.compass?.stop();screen=null;destinationControl=null;demo=false
         window.decorView.keepScreenOn=false
         window.insetsController?.show(WindowInsets.Type.systemBars())
         box=LinearLayout(this).apply{
@@ -109,57 +110,128 @@ open class Home:Activity(){
         note=label("",14)
     }
     private fun message(s:String){if(screen==null && ::note.isInitialized){note.visibility=if(s.isEmpty())View.GONE else View.VISIBLE;note.text=s} else Toast.makeText(this,s,0).show()}
+    private class RouteField(var text:String="",var place:Place?=null,var gps:Boolean=false){
+        fun use(p:Place){place=p;text=p.name.substringBefore(" · ");gps=false}
+    }
+    private val fields=mutableListOf<RouteField>()
     private fun menu(){
-        mode="plan";Trip.live?.pause()
-        page(tr("添加目的地","Destination"));signal=label("正在定位",14,mint);permit{warm()}
-        button(tr("返回码表","Back to meter")){dash()}
-        if(Trip.live?.engine!=null)button("结束导航，继续骑行"){Trip.live?.route(null);dash()}
-        val has=vault.key().isNotBlank()
-        message(if(has)"" else "在线导航需填写高德 Web 服务 Key")
-
+        Trip.live?.pause()
+        fields.clear();fields.add(RouteField(gps=true));fields.add(RouteField())
+        editor()
+    }
+    private fun editor(){
+        mode="plan";page(tr("添加目的地","Destination"))
+        message("")
         if(Ride.mode>=0){button("返回正在运行的功耗测试"){lab()};return}
-        val field=EditText(this).apply{
-            hint="输入城市和目的地，或高德经度,纬度";textSize=16f;setSingleLine()
-            setTextColor(Color.WHITE);setHintTextColor(gray)
+        itineraryFields(false)
+        if(fields.any{it.gps})signal=label("正在定位",14,mint)
+        bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{
+            visibility=View.GONE;max=5000;box.addView(this,LinearLayout.LayoutParams(-1,dp(10)))
         }
-        box.addView(field)
-        button("搜索目的地",true){
-            val q=field.text.toString().trim()
-            if(searchBusy || planBusy)return@button
-            if(!has)settings()
-            else if(q.isBlank())message("请输入目的地，建议带上城市名")
-            else {
-                val p=runCatching{parsePoint(q.replace('，',','))}.getOrNull()
-                if(p!=null)locate(Place(q,p))
-                else async("搜索中…",{Amap.search(vault.key(),q)},search=true){list->
-                    if(list.isEmpty())message("没有结果，请加上城市名再试")
-                    else {
-                        page("选择目的地");signal=label("正在定位",14,mint);warm();message("高德地图 · 核对城市和地址后选择")
-                        button("返回"){menu()}
-                        list.forEach{v->button(v.name){locate(v)}}
-                    }
-                }
-            }
-        }
-        if(has)Trip.origin?.let{dest->button("返回本次出发点"){locate(dest)}}
-        if(has)button(if(manual==null)"起点 · 当前 GPS" else "起点 · 手动坐标"){
-            val f=EditText(this).apply{hint="高德经度,纬度";setSingleLine()}
-            AlertDialog.Builder(this).setTitle("仅用于预先算路").setView(f)
-                .setPositiveButton("设置"){_,_->
-                    manual=runCatching{parsePoint(f.text.toString().replace('，',','))}.getOrNull()
-                    menu()
-                    if(manual==null)message("坐标无效，已恢复 GPS 起点")
-                }.setNegativeButton("恢复 GPS"){_,_->manual=null;menu()}.show()
-        }
-        button(if(has)"管理高德 Key" else "填写高德 Web 服务 Key"){settings()}
-        label("本地骑行",15,mint)
+        button("规划骑行路线",true){resolveFields()}
+        if(Trip.origin!=null)button("返回本次出发点"){Trip.origin?.let{fields.last().use(it);editor();resolveFields()}}
         button("导入 GPX 路线"){
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),7)
         }
-
-
-
-        label("高德地图 · 搜索和算路使用关键词、起终点。",13)
+        if(vault.key().isBlank())button("填写高德 Web 服务 Key"){settings()}
+        if(fields.any{it.gps})permit{warm()} else stopGps()
+    }
+    private fun itineraryFields(summary:Boolean){
+        val group=stack()
+        val inputs=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
+        val column=stack()
+        inputs.addView(column,LinearLayout.LayoutParams(0,-2,1f))
+        fun key(title:String,width:Int,fn:()->Unit)=txt(title,15,mint).apply{
+            gravity=Gravity.CENTER
+            layoutParams=LinearLayout.LayoutParams(dp(width),dp(48))
+            setOnClickListener{fn()}
+        }
+        for((i,f) in fields.withIndex()){
+            val top=i==0;val bottom=i==fields.lastIndex
+            val name=when{top->"起";bottom->"终";else->i.toString()}
+            val tint=when{top->mint;bottom->Color.rgb(255,115,109);else->Color.rgb(192,166,255)}
+            val row=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
+            row.addView(txt(name,15,tint).apply{gravity=Gravity.CENTER},dp(29),dp(48))
+            val caption=if(f.gps)"我的位置" else f.text
+            val input=if(summary)txt(caption,16).apply{
+                setSingleLine();ellipsize=android.text.TextUtils.TruncateAt.END
+                gravity=Gravity.CENTER_VERTICAL;setOnClickListener{editor()}
+            }else EditText(this).apply{
+                textSize=16f;setSingleLine();setTextColor(Color.WHITE);setHintTextColor(gray)
+                setBackgroundColor(Color.TRANSPARENT)
+                setPadding(dp(4),0,dp(4),0)
+                hint=when{top->"输入起点";bottom->"输入终点";else->"输入途经点"}
+                setText(caption);setSelectAllOnFocus(true)
+                imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+                setOnEditorActionListener{_,_,_->resolveFields(i);true}
+                addTextChangedListener(object:android.text.TextWatcher{
+                    override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+                    override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){}
+                    override fun afterTextChanged(s:android.text.Editable?){
+                        gen++;target.clear();h.removeCallbacks(countdown);bar?.visibility=View.GONE
+                        f.text=s.toString().trim();f.gps=f.text=="我的位置";f.place=null
+                        message("")
+                    }
+                })
+            }
+            row.addView(input,LinearLayout.LayoutParams(0,dp(48),1f))
+            if(!summary){
+                if(!top && !bottom)row.addView(key("移除",46){fields.removeAt(i);editor()})
+                else if(!f.gps)row.addView(key("定位",46){f.gps=true;f.text="";f.place=null;editor()})
+            }
+            if(i>0)column.addView(View(this).apply{setBackgroundColor(Color.rgb(46,55,54))},-1,dp(1))
+            column.addView(row)
+        }
+        inputs.addView(key("互换",52){
+            fields.reverse();editor()
+            if(fields.all{it.place!=null || it.gps})resolveFields()
+        })
+        group.addView(inputs)
+        val add=txt("＋ 添加途经点",15,mint).apply{
+            gravity=Gravity.CENTER
+            setOnClickListener{fields.add(fields.lastIndex,RouteField());editor()}
+        }
+        group.addView(add,-1,dp(44))
+        block(group)
+    }
+    private fun resolveFields(prefer:Int=-1){
+        if(mode!="plan" || target.item!=null)return
+        if(searchBusy || planBusy){message("请求处理中，请稍候");return}
+        if(vault.key().isBlank()){settings();return}
+        currentFocus?.let{getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(it.windowToken,0)}
+        for(f in fields)if(!f.gps && f.place==null && f.text.isNotBlank()){
+            runCatching{parsePoint(f.text.replace('，',','))}.getOrNull()?.let{f.use(Place(f.text,it))}
+        }
+        val i=prefer.takeIf{it in fields.indices && fields[it].let{p->!p.gps && p.place==null}}
+            ?:fields.indexOfFirst{!it.gps && it.place==null}
+        if(i>=0){
+            val f=fields[i]
+            val label=when(i){0->"起点";fields.lastIndex->"终点";else->"途经点 $i"}
+            if(f.text.isBlank()){message("请填写$label");return}
+            val q=f.text
+            async("搜索$label…",{Amap.search(vault.key(),q)},search=true){list->
+                if(list.isEmpty()){message("未找到$label，请补充城市或地址");return@async}
+                message("")
+                AlertDialog.Builder(this).setTitle("选择$label").setItems(list.map{it.name}.toTypedArray()){_,which->
+                    f.use(list[which]);editor()
+                    if(fields.all{it.gps || it.place!=null})resolveFields()
+                    else if(fields.any{it.place==null && !it.gps && it.text.isNotBlank()}){
+                        val ticket=gen
+                        message("正在准备搜索下一地点…")
+                        h.postDelayed({if(active && gen==ticket && mode=="plan")resolveFields()},2050)
+                    }
+                }.setNegativeButton("取消",null).show()
+            }
+            return
+        }
+        val places=fields.map{it.place}
+        if(places.none{it==null})requestPlan(places.filterNotNull(),null)
+        else permit{
+            if(mode!="plan" || planBusy || target.item!=null)return@permit
+            waitStart=clock();target.select(places)
+            Trip.live?.last?.takeIf{it.fresh()}?.let{recent=it}
+            warm()
+        }
     }
     private fun lab(){fromLab=true;gen++;target.clear();startActivity(Intent(this,Main::class.java))}
     private fun settings(){
@@ -168,13 +240,13 @@ open class Home:Activity(){
         }
         val dialog=AlertDialog.Builder(this).setTitle("高德 Web 服务").setMessage("填写 Web 服务 Key，不使用 JS Key。仅在此设备加密保存。")
             .setView(field).setPositiveButton("保存",null).setNegativeButton("取消",null)
-            .setNeutralButton("清除"){_,_->vault.save("");if(mode=="more")more() else menu()}.create()
+            .setNeutralButton("清除"){_,_->vault.save("");if(mode=="more")more() else editor()}.create()
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         dialog.show()
         dialog.getButton(-1).setOnClickListener{
             val k=field.text.toString().trim()
             if(!Regex("[a-zA-Z0-9]{32}").matches(k))field.error="请检查 32 位 Web 服务 Key"
-            else runCatching{vault.save(k)}.onSuccess{dialog.dismiss();if(mode=="more")more() else menu()}.onFailure{field.error="系统密钥库不可用"}
+            else runCatching{vault.save(k)}.onSuccess{dialog.dismiss();if(mode=="more")more() else editor()}.onFailure{field.error="系统密钥库不可用"}
         }
     }
     private fun <T> async(text:String,job:()->T,search:Boolean=false,ok:(T)->Unit){
@@ -204,7 +276,7 @@ open class Home:Activity(){
         val f=pending;pending=null
         if(checkSelfPermission(fine)==0 && f!=null)permit(f) else message("请允许使用期间的精确位置")
     }
-    private val target=PendingTarget<Place>()
+    private val target=PendingTarget<List<Place?>>()
     private var listening=false
     private var recent:Location?=null
     private var lastReading:Location?=null
@@ -259,6 +331,7 @@ open class Home:Activity(){
         coarsePending=false
     }
     private fun warm(force:Boolean=false){
+        if(mode=="plan" && fields.none{it.gps} && target.item==null)return
         if(!active || mode !in listOf("dash","plan") || Ride.mode>=0 || (Trip.live!=null && mode=="dash"))return
         val panel=screen as? Meter
         if(checkSelfPermission(fine)!=0){panel?.gpsText="未授权精确定位";return}
@@ -302,57 +375,68 @@ open class Home:Activity(){
         bar?.visibility=if(remaining>0 && fix==null)View.VISIBLE else View.GONE
         bar?.progress=(clock()-waitStart).toInt().coerceIn(0,5000)
         message(if(remaining>0)"精确定位中 · ${remaining} 秒\n$text" else "$text\n目的地已保留，定位成功后自动算路。")
-        val dest=target.consume(canPlan(fix!=null,approx!=null,remaining))?:return
-        val from=Place(if(fix==null)"大致起点" else "出发点",(fix?:approx!!).point().gcj())
-        requestPlan(from.p,dest,from)
+        val stops=target.consume(canPlan(fix!=null,approx!=null,remaining))?:return
+        val here=Place(if(fix==null)"大致起点" else "出发点",(fix?:approx!!).point().gcj())
+        requestPlan(stops.map{it?:here},if(stops.first()==null)here else null)
     }
-    private fun requestPlan(p:Pt,dest:Place,from:Place?){
+    private fun requestPlan(places:List<Place>,from:Place?){
         if(planBusy)return
         planBusy=true
         val g=gen
-        message("已获取起点，正在规划骑行路线…")
+        bar?.visibility=View.GONE
+        message(if(places.size==2)"正在规划骑行路线…" else "正在规划 ${places.size-1} 段骑行路线…")
         thread{
-            val r=runCatching{Amap.plan(vault.key(),p,dest)}
+            val r=runCatching{Amap.itinerary(vault.key(),places.first().p,places.drop(1)){g!=gen}}
             runOnUiThread{
                 planBusy=false
-                if(g==gen && !isDestroyed)r.onSuccess{preview(it,from)}.onFailure{
-                    message(it.short())
-                    button("重试算路"){locate(dest)}
-                }
+                if(g==gen && !isDestroyed)r.onSuccess{preview(it,from)}.onFailure{message(it.short())}
+                else if(mode=="plan" && gen!=g && !isDestroyed && note.text=="请求处理中，请稍候")message("请重新规划路线")
             }
         }
-    }
-    private fun locate(dest:Place){
-        if(planBusy){message("上一条算路请求处理中，请稍候");return}
-        if(target.item!=null)return
-        val p=manual?.takeIf{dest!==Trip.origin}
-        fun choose(){
-            page("已选择目的地")
-            label(dest.name,19,Color.WHITE)
-            button("更换目的地"){menu()}
-            button("返回码表"){dash()}
-            window.decorView.keepScreenOn=true
-            if(p!=null)requestPlan(p,dest,null)
-            else{
-                waitStart=clock()
-                bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=5000;box.addView(this,LinearLayout.LayoutParams(-1,dp(12)))}
-                target.select(dest)
-                Trip.live?.last?.takeIf{it.fresh()}?.let{recent=it}
-                warm()
-            }
-        }
-        if(p!=null)choose() else permit{choose()}
     }
     private fun preview(t:Track,from:Place?){
         mode="preview";stopGps()
         page(if(t.dest==null)"GPX 路线" else "骑行方案")
-        message(t.dest?.name?:"WGS84 · 转弯按轨迹估算，偏离后不联网重算")
-        label(meters(t.sum.last()),30,mint)
-        label(if(t.dest!=null)(when(from?.name){null->"手动起点  ·  ";"大致起点"->"大致起点  ·  ";else->""})+"高德地图  ·  ${t.cues.size-1} 条转向提示" else "${t.pts.size} 个轨迹点")
+        message("")
+        if(t.dest!=null)itineraryFields(true)
+        block(routeImage(if(t.dest==null)"" else vault.key(),unit!=1000.0){t.mapLine()},dp(245))
+        label(km(t.sum.last()),29,mint)
+        if(t.dest==null){
+            label("本地 GPX  ·  ${t.pts.size} 个轨迹点")
+            button("反向骑行"){preview(Track(t.pts.reversed()),null)}
+        }else{
+            val origin=when(from?.name){null->"手动起点  ·  ";"大致起点"->"大致起点  ·  ";else->""}
+            label(origin+"高德地图  ·  ${t.cues.size-1} 条提示")
+        }
+        val hints=stack()
+        box.addView(hints)
+        var shown=0
+        fun addHints(){
+            val next=minOf(shown+40,t.cues.size)
+            for(i in shown until next){
+                val cue=t.cues[i]
+                hints.addView(txt("${meters(t.sum[cue.i])}    ${cue.action}  ${cue.road}").apply{setPadding(0,dp(8),0,dp(8))})
+            }
+            shown=next
+        }
+        addHints()
+        if(shown<t.cues.size)hints.addView(txt("展开更多提示",16,mint).apply{
+            gravity=Gravity.CENTER
+            setOnClickListener{
+                hints.removeView(this);addHints()
+                if(shown<t.cues.size)hints.addView(this,-1,dp(48))
+            }
+        },-1,dp(48))
+        val scroll=box.parent as ScrollView
+        (scroll.parent as ViewGroup).removeView(scroll)
+        val column=stack().apply{setBackgroundColor(Color.BLACK)}
+        column.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        val footer=stack().apply{setPadding(dp(16),0,dp(16),dp(30))}
+        column.addView(footer,-1,-2)
+        setContentView(column)
+        val previous=box;box=footer
         button(if(Trip.live==null)"开始骑行" else "应用路线，继续骑行",true){start=from;begin(t)}
-        if(t.dest==null)button("反向骑行"){preview(Track(t.pts.reversed()),null)}
-        button("返回码表"){dash()}
-        t.cues.take(10).forEach{label("${meters(t.sum[it.i])}    ${it.action}  ${it.road}",15,Color.WHITE)}
+        box=previous
     }
     override fun onActivityResult(c:Int,r:Int,i:Intent?){
         super.onActivityResult(c,r,i)
@@ -392,6 +476,7 @@ open class Home:Activity(){
         when(mode){
             "dash"->moveTaskToBack(true)
             "about"->more()
+            "preview"->editor()
             "detail","history"->super.onBackPressed()
             else->dash()
         }
@@ -413,7 +498,10 @@ open class Home:Activity(){
             addView(txt(t,18,ink).apply{setPadding(dp(7),0,0,0);if(bright)typeface=Typeface.DEFAULT_BOLD})
             setOnClickListener{if(!Trip.restoring && !Trip.closing)action()}
         }
-        root.addView(control(tr("添加目的地","Destination"),"plus"){menu()},LinearLayout.LayoutParams(-1,dp(49)))
+        val addDestination=control(tr("添加目的地","Destination"),"plus"){menu()}
+        addDestination.visibility=if(ride?.engine==null)View.VISIBLE else View.GONE
+        destinationControl=addDestination
+        root.addView(addDestination,LinearLayout.LayoutParams(-1,dp(49)))
         root.addView(v,LinearLayout.LayoutParams(-1,0,1f))
         if(ride==null)root.addView(control(tr("开始骑行","Start ride"),"play",true){
             if(Ride.mode>=0)lab() else begin(null)
@@ -505,9 +593,21 @@ open class Home:Activity(){
             isChecked=t.muted
             setOnCheckedChangeListener{_,checked->if(checked!=t.muted)t.toggleMute()}
         },-1,dp(50))
+        t.engine?.let{e->
+            row("map",tr("查看路线","View route")){
+                val pos=t.last?.takeIf{it.hasAccuracy() && it.accuracy<=35}?.point()
+                val panel=stack().apply{
+                    setPadding(dp(12),dp(14),dp(12),dp(12))
+                    addView(txt(if(pos==null)"暂无可靠定位" else "蓝点 · 暂停前的位置",14,gray))
+                    addView(routeImage(if(e.track.dest==null)"" else vault.key(),unit!=1000.0){e.track.mapLine(pos)},-1,dp(255))
+                }
+                AlertDialog.Builder(this).setTitle(tr("当前路线","Route")).setView(panel)
+                    .setPositiveButton(tr("关闭","Close"),null).show()
+            }
+        }
         if(t.engine!=null)row("x_mark",tr("结束导航","End navigation")){t.route(null);d.dismiss();manage()}
         row("cog_6_tooth",tr("软件设置","Settings")){d.dismiss();more()}
-        d.setContentView(content)
+        d.setContentView(ScrollView(this).apply{addView(content)})
         d.setOnCancelListener{if(active && !t.ending)dash()}
         d.setCanceledOnTouchOutside(true)
         d.window?.apply{
@@ -593,9 +693,6 @@ open class Home:Activity(){
         button(tr("选择播报音色","Chinese offline voice")){voices()}
         button(tr("高德 Web 服务 Key","AMap Web Key")){settings()}
         button(tr("骑行记录与导出","History & export")){history()}
-        button(tr("功耗实验室","Power lab")){
-            if(Trip.live==null)lab() else message("请先结束骑行，避免同时开启两个定位服务")
-        }
         button(tr("关于黑骑","About BlackBike")){about()}
     }
     private fun about(){
@@ -610,6 +707,10 @@ open class Home:Activity(){
                 addView(txt("v${info.versionName}  ·  doupoa",15,gray))
             })
         }
+        header.setOnLongClickListener{
+            if(Trip.live==null)lab() else message("请先结束骑行，避免同时开启两个定位服务")
+            true
+        }
         block(header)
         label(tr("骑行码表、GPX 跟骑与语音导航","Cycling computer, GPX routes and voice navigation"))
         fun section(title:String,body:String){
@@ -623,8 +724,8 @@ open class Home:Activity(){
             "Rides stay on this device. The AMap key is encrypted locally. Full track exports include locations and timestamps."
         ))
         section(tr("地图与语音","Maps and speech"),tr(
-            "使用高德 Web 服务时，搜索会发送关键词，规划路线会发送起终点，查看详情会发送抽样轨迹以加载底图。导航播报使用系统离线中文音色。",
-            "AMap receives search terms, route endpoints or sampled track points for detail maps. Voice guidance uses offline Chinese speech from Android."
+            "使用高德 Web 服务时，搜索会发送关键词，分段规划会发送每段起终点，加载底图会发送地图中心与缩放级别。导航播报使用系统离线中文音色。",
+            "AMap receives search terms, leg endpoints, or a map center and zoom level. Voice guidance uses offline Chinese speech from Android."
         ))
         label(tr("开源组件与许可","Open source licenses"),18,Color.WHITE)
         fun license(name:String,file:String){
@@ -759,27 +860,11 @@ open class Home:Activity(){
             val pts=data.filter{it.lat!=null && it.lon!=null}
             fun chart(title:String,points:List<Pair<Double,Double>>){
                 val card=stack();card.addView(txt(title,16,mint))
-                if(points.size>=2)card.addView(Plot(this,points,false),-1,dp(144)) else card.addView(txt("数据不足",14,gray))
+                if(points.size>=2)card.addView(Plot(this,points),-1,dp(144)) else card.addView(txt("数据不足",14,gray))
                 block(card)
             }
             if(pts.size>=2){
-                val map=FrameLayout(this)
-                map.addView(txt("正在加载高德地图…",14,gray).apply{gravity=Gravity.CENTER},-1,-1)
-                block(map,dp(235))
-                thread{
-                    val bmp=runCatching{staticMap(vault.key(),pts)}.getOrNull()
-                    runOnUiThread{
-                        if(!isDestroyed){
-                            map.removeAllViews()
-                            if(bmp!=null)map.addView(ImageView(this).apply{setImageBitmap(bmp);scaleType=ImageView.ScaleType.FIT_CENTER},-1,-1)
-                            else{
-                                val a=Pt(pts.first().lon!!,pts.first().lat!!)
-                                map.addView(Plot(this,pts.map{val p=Pt(it.lon!!,it.lat!!);a.east(p) to a.north(p)},true),-1,-1)
-                                map.addView(txt("本地轨迹",12,gray))
-                            }
-                        }
-                    }
-                }
+                block(routeImage(vault.key(),unit!=1000.0){historyLine(data)},dp(255))
                 chart("速度  ·  $u/h",pts.map{it.sec.toDouble() to it.speed*3600/unit})
                 chart("GPS 海拔  ·  "+if(unit==1000.0)"m" else "ft",pts.mapNotNull{s->s.altitude?.let{s.sec.toDouble() to it*(if(unit==1000.0)1.0 else 3.28084)}})
                 chart("坡度  ·  %",data.grades())
