@@ -1,0 +1,19 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<uses-permission android:name="android.permission.INTERNET"/>
+<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+<queries><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries>
+<application android:enableOnBackInvokedCallback="false" android:icon="@drawable/bike" android:label="黑骑" android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar">
+<activity android:name=".Records" android:enableOnBackInvokedCallback="true" android:exported="false" android:screenOrientation="portrait"/>
+<activity android:name=".Details" android:enableOnBackInvokedCallback="true" android:exported="false" android:screenOrientation="portrait"/>
+<activity android:name=".Main" android:exported="false" android:screenOrientation="portrait"/>
+<service android:name=".Trip" android:foregroundServiceType="location" android:exported="false"/>
+<activity android:name=".Home" android:launchMode="singleTop" android:screenOrientation="portrait" android:exported="true">
+<intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+</activity>
+<service android:name=".Ride" android:exported="false" android:foregroundServiceType="location"/>
+</application>
+</manifest>
