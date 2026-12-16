@@ -4,8 +4,12 @@ import android.view.View
 import android.content.Context
 import kotlin.math.*
 
-class Plot(ctx:Context,points:List<Pair<Double,Double>>,private val palette:Palette):View(ctx){
-    val data=points.filterIndexed{i,_->i%max(1,points.size/2000)==0 || i==points.lastIndex}
+class Plot(ctx:Context,points:List<Pair<Double,Double>>,private val palette:Palette,timed:Boolean):View(ctx){
+    private val breaks=points.indices.filterTo(hashSetOf()){i->
+        timed && i>0 && points[i].first-points[i-1].first>2.0
+    }
+    private val indices=points.indices.filter{it%max(1,points.size/2000)==0 || it==points.lastIndex || it in breaks || it+1 in breaks}
+    val data=indices.map{points[it]}
     val pen=Paint(Paint.ANTI_ALIAS_FLAG)
     override fun onDraw(c:Canvas){
         val x=data.minOf{it.first};val y=data.minOf{it.second}
@@ -16,7 +20,7 @@ class Plot(ctx:Context,points:List<Pair<Double,Double>>,private val palette:Pale
         data.forEachIndexed{i,p->
             val a=(width/2+(p.first-x-dx/2)*sx).toFloat()
             val b=(height/2-(p.second-y-dy/2)*sy).toFloat()
-            if(i==0)path.moveTo(a,b) else path.lineTo(a,b)
+            if(i==0 || indices[i] in breaks)path.moveTo(a,b) else path.lineTo(a,b)
         }
         pen.style=Paint.Style.STROKE;pen.strokeWidth=k*2;pen.color=palette.accent;c.drawPath(path,pen)
         pen.style=Paint.Style.FILL;pen.textSize=13*k;pen.color=palette.secondary

@@ -73,11 +73,50 @@ class Trip:Service(),LocationListener{
             if(left<=0)finishRide(true) else h.postDelayed(this,left.coerceAtMost(MAX_PAUSE))
         }
     }
+    private val watchdog=FixWatchdog()
+    private var lastBeat=0L
+    private var reported=0L
+    private val wake=object:BroadcastReceiver(){
+        override fun onReceive(context:Context,intent:Intent){checkDelivery()}
+    }
+    private fun subscribe(){
+        gps.requestLocationUpdates(LocationManager.GPS_PROVIDER,1000L,0f,this)
+    }
+    private fun startMonitoring(){
+        val now=clock()
+        lastBeat=now;reported=now
+        watchdog.received(now)
+        weak=false
+        log("monitor",beat=0)
+        h.removeCallbacks(heartbeat)
+        h.postDelayed(heartbeat,5000)
+    }
+    fun checkDelivery(){
+        if(paused || ending || live!==this)return
+        val now=clock()
+        if(!watchdog.retryDue(now))return
+        val event=runCatching{
+            if(!gps.isProviderEnabled(LocationManager.GPS_PROVIDER))"gps_disabled"
+            else{
+                gps.removeUpdates(this)
+                subscribe()
+                "gps_resubscribe"
+            }
+        }.getOrDefault("gps_request_failed")
+        log(event,beat=now-lastBeat)
+    }
     private val heartbeat=object:Runnable{
         override fun run(){
             if(ending || paused)return
-            if(clock()-lastSave>=10000)checkpoint()
-            h.postDelayed(this,10000)
+            val now=clock()
+            checkDelivery()
+            if(now-lastBeat>12000 || now-reported>=30000){
+                log(if(now-lastBeat>12000)"heartbeat_late" else "heartbeat",beat=now-lastBeat)
+                reported=now
+            }
+            lastBeat=now
+            if(now-lastSave>=10000)checkpoint()
+            h.postDelayed(this,5000)
         }
     }
     fun checkTimeout(){if(paused && expired(pauseWall,System.currentTimeMillis()))finishRide(true)}
@@ -107,25 +146,28 @@ class Trip:Service(),LocationListener{
     lateinit var file:java.io.File
     @Volatile var failed=false
     private var weak=false
-    private fun log(event:String,l:Location?=null){
+    private fun log(event:String,l:Location?=null,beat:Long?=null){
+        val silence=beat?.let{watchdog.silentMs(clock())}
+        val power=beat?.let{runCatching{backgroundState().diagnostic()}.getOrNull()}
         val row=Sample(event,System.currentTimeMillis(),elapsed,distance,l?.speed?.toDouble()?:0.0,
             l?.takeIf{it.hasAltitude() && (!it.hasVerticalAccuracy() || it.verticalAccuracyMeters<25)}?.altitude,
-            l?.latitude,l?.longitude,l?.accuracy?.toDouble()).csv()
+            l?.latitude,l?.longitude,l?.accuracy?.toDouble(),beat,silence,power,
+            l?.takeIf{it.hasVerticalAccuracy()}?.verticalAccuracyMeters?.toDouble()).csv()
         io.execute{runCatching{file.appendText(row+"\n")}.onFailure{failed=true}}
     }
     fun pause(){
         if(paused || ending)return
         pauseWall=System.currentTimeMillis()
-        timer.pause(clock());previous=null;tts?.stop();gps.removeUpdates(this);log("pause")
+        timer.pause(clock());previous=null;tts?.stop();watchdog.stop();runCatching{gps.removeUpdates(this)};log("pause")
         h.removeCallbacks(heartbeat);checkpoint();updateNotice();timeout.run()
     }
     fun resumeRide(){
         if(!paused || ending)return
         checkTimeout();if(ending)return
-        try{gps.requestLocationUpdates("gps",1000L,0f,this)}
+        try{subscribe()}
         catch(e:Exception){status="请开启精确定位";return}
         h.removeCallbacks(timeout);timer.resume(clock());previous=null;last=null;log("resume")
-        checkpoint();updateNotice();heartbeat.run()
+        checkpoint();updateNotice();startMonitoring()
     }
     fun route(t:Track?){
         engine=t?.let{NavEngine(it)};spoken="";off=false;retry=0L;busy=false;direction=DirectionCheck();status=""
@@ -196,7 +238,7 @@ class Trip:Service(),LocationListener{
         idWall=saved?.id?:System.currentTimeMillis()
         file=store.log
         if(saved==null){
-            io.execute{runCatching{file.writeText("event,unix_ms,elapsed_s,distance_m,speed_m_s,altitude_m,latitude,longitude,accuracy_m\n")}.onFailure{failed=true}}
+            io.execute{runCatching{file.writeText(Sample.HEADER+"\n")}.onFailure{failed=true}}
             engine=pending?.let{NavEngine(it)}
             log("start");checkpoint(true)
         }else{
@@ -209,12 +251,13 @@ class Trip:Service(),LocationListener{
         pending=null;live=this;result=""
         notices.createNotificationChannel(NotificationChannel("ride","骑行导航",NotificationManager.IMPORTANCE_LOW))
         startForeground(3,dashboardNotice())
+        runCatching{registerReceiver(wake,IntentFilter(Intent.ACTION_SCREEN_ON))}
         if(!paused)h.postDelayed(noticeTick,3000)
         if(saved!=null){
             timeout.run()
             if(ending)return START_NOT_STICKY
         }else{
-            try{gps.requestLocationUpdates("gps",1000L,0f,this);heartbeat.run()}
+            try{subscribe();startMonitoring()}
             catch(e:Exception){status="定位启动失败";finishRide();return START_NOT_STICKY}
         }
         tts=TextToSpeech(this){code->
@@ -229,9 +272,12 @@ class Trip:Service(),LocationListener{
         return START_NOT_STICKY
     }
     override fun onLocationChanged(l:Location){
-        if(paused)return
+        if(paused || ending || live!==this)return
+        val now=clock()
+        if((watchdog.silentMs(now)?:0)>12000)log("callback_return",beat=now-lastBeat)
+        watchdog.received(now)
         last=l
-        if(!l.fresh()){if(!weak)log("lost");weak=true;previous=null;gpsBearing=null;direction.update(null,false);return}
+        if(!l.fresh()){if(!weak)log("lost",beat=now-lastBeat);weak=true;previous=null;gpsBearing=null;direction.update(null,false);return}
         if(declination==null)declination=android.hardware.GeomagneticField(l.latitude.toFloat(),l.longitude.toFloat(),l.altitude.toFloat(),System.currentTimeMillis()).declination.toDouble()
         if(previous?.let{l.elapsedRealtimeNanos-it.elapsedRealtimeNanos>5000000000L}==true)direction.update(null,false)
         gpsBearing=if(l.hasBearing() && l.speed>=2.2f && (!l.hasBearingAccuracy() || l.bearingAccuracyDegrees<=30)) l.bearing.toDouble() else null
@@ -303,7 +349,8 @@ class Trip:Service(),LocationListener{
         if(live===this){
             if(!ending)pause()
             h.removeCallbacksAndMessages(null)
-            gps.removeUpdates(this);tts?.stop();tts?.shutdown()
+            runCatching{unregisterReceiver(wake)}
+            runCatching{gps.removeUpdates(this)};tts?.stop();tts?.shutdown()
             live=null
         }
         restoring=false

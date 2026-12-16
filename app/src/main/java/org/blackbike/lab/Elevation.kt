@@ -36,3 +36,29 @@ class ElevationWindow{
         return Elevation((values[values.size/2]+values[(values.size-1)/2])/2,seaLevel)
     }
 }
+
+// Reject sustained start-up drift as well as individual jumps. The small grade
+// allowance scales with travel, so a real ascent need not be level to settle.
+class HeightLock {
+    private data class Entry(val ms:Long,val height:Double,val distance:Double)
+    private val recent=ArrayDeque<Entry>()
+    private var locked=false
+    private var datum=false
+    private var traveled=0.0
+    fun clear(){recent.clear();locked=false;traveled=0.0}
+    fun accept(ms:Long,reading:Elevation?,speed:Double):Boolean{
+        if(reading==null || !reading.meters.isFinite()){clear();return false}
+        val dt=ms-(recent.lastOrNull()?.ms?:ms)
+        if(dt !in 0..8000 || datum!=reading.seaLevel)clear()
+        if(recent.lastOrNull()?.ms==ms)return locked
+        datum=reading.seaLevel
+        if(recent.isNotEmpty() && speed in 0.85..25.0)traveled+=speed*dt/1000
+        recent.addLast(Entry(ms,reading.meters,traveled))
+        while(recent.size>1 && ms-recent[1].ms>=15000)recent.removeFirst()
+        val d=traveled-recent.first().distance
+        val range=recent.maxOf{it.height}-recent.minOf{it.height}
+        if(range>7+0.22*d)locked=false
+        if(!locked && recent.size>=6 && ms-recent.first().ms>=15000 && range<=3.0+0.16*d)locked=true
+        return locked
+    }
+}

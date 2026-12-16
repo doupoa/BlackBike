@@ -74,6 +74,8 @@ open class Home:Activity(){
         super.onResume();active=true
         if(this !is Records && this !is Details && checkSelfPermission(fine)==0)Trip.resumeSaved(this)
         Trip.live?.checkTimeout()
+        Trip.live?.checkDelivery()
+        if(mode=="protection")protection()
         if(fromLab || mode=="recordsAway"){fromLab=false;dash()}
         (screen as? Meter)?.compass?.start()
         warm()
@@ -480,7 +482,7 @@ open class Home:Activity(){
     override fun onBackPressed(){
         when(mode){
             "dash"->moveTaskToBack(true)
-            "about"->more()
+            "about","protection"->more()
             "preview"->editor()
             "detail","history"->super.onBackPressed()
             else->dash()
@@ -719,7 +721,26 @@ open class Home:Activity(){
         button(tr("选择播报音色","Chinese offline voice")){voices()}
         button(tr("高德 Web 服务 Key","AMap Web Key")){settings()}
         button(tr("骑行记录与导出","History & export")){history()}
+        button(tr("后台定位与传感器","Background & sensors")){protection()}
         button(tr("关于黑骑","About BlackBike")){about()}
+    }
+    private fun protection(){
+        mode="protection";page(tr("后台定位与传感器","Background & sensors"));message("")
+        val state=runCatching{backgroundState()}.getOrNull()
+        val pressure=getSystemService(android.hardware.SensorManager::class.java)
+            ?.getDefaultSensor(android.hardware.Sensor.TYPE_PRESSURE)
+        label(tr("气压计","Barometer")+"  ·  "+(pressure?.name ?: tr("系统未提供","Unavailable")),17,palette.main)
+        if(state!=null){
+            label(tr("后台活动限制","Background restriction")+"  ·  "+
+                if(state.restricted)tr("受限","Restricted") else tr("系统未报告限制","None reported"))
+            label(tr("电池优化","Battery optimization")+"  ·  "+
+                if(state.exempt)tr("已豁免","Exempt") else tr("未豁免","Not exempt"))
+            label(tr("省电模式","Power saver")+"  ·  "+if(state.saver)tr("已开启","On") else tr("已关闭","Off"))
+        }
+        label(tr("荣耀手机可在「应用启动管理」中为黑骑允许后台活动。如熄屏后仍断轨，可再检查电池优化。","On HONOR, allow background activity under App launch. If gaps persist, check battery optimization."))
+        fun open(i:Intent){runCatching{startActivity(i)}.onFailure{message(tr("请从系统设置打开","Open from system settings"))}}
+        button(tr("应用信息","App info")){open(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:$packageName")))}
+        button(tr("电池优化设置","Battery optimization settings")){open(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))}
     }
     private fun about(){
         mode="about";page(tr("关于黑骑","About BlackBike"));message("")
@@ -883,17 +904,19 @@ open class Home:Activity(){
             val last=data.lastOrNull()
             if(last==null){message("记录为空");return@async}
             message(java.text.SimpleDateFormat("yyyy/MM/dd   HH:mm").format(java.util.Date(data.first().time))+"     "+km(last.distance)+"     "+seconds(last.sec))
+            val gaps=data.gaps()
+            if(gaps.isNotEmpty())label("定位间断 ${gaps.size} 次  ·  约 ${(gaps.sumOf{it.ms}+500)/1000} 秒",14,mint)
             val pts=data.filter{it.lat!=null && it.lon!=null}
-            fun chart(title:String,points:List<Pair<Double,Double>>){
+            fun chart(title:String,points:List<Pair<Double,Double>>,timed:Boolean=true){
                 val card=stack();card.addView(txt(title,16,mint))
-                if(points.size>=2)card.addView(Plot(this,points,palette),-1,dp(144)) else card.addView(txt("数据不足",14,gray))
+                if(points.size>=2)card.addView(Plot(this,points,palette,timed),-1,dp(144)) else card.addView(txt("数据不足",14,gray))
                 block(card)
             }
             if(pts.size>=2){
                 block(routeImage(vault.key(),unit!=1000.0){historyLine(data)},dp(255))
                 chart("速度  ·  $u/h",pts.map{it.sec.toDouble() to it.speed*3600/unit})
-                chart("GPS 海拔  ·  "+if(unit==1000.0)"m" else "ft",pts.mapNotNull{s->s.altitude?.let{s.sec.toDouble() to it*(if(unit==1000.0)1.0 else 3.28084)}})
-                chart("坡度  ·  %",data.grades())
+                chart("GPS 高度  ·  "+if(unit==1000.0)"m" else "ft",pts.mapNotNull{s->s.altitude?.let{s.sec.toDouble() to it*(if(unit==1000.0)1.0 else 3.28084)}})
+                chart("坡度  ·  %",data.grades(),false)
             }else label("有效定位点不足")
             val split=stack()
             fun row(a:String,b:String,c:String,color:Int){
