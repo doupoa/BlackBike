@@ -203,7 +203,7 @@ class Trip:Service(),LocationListener{
             e.misses>=4->"偏离路线 · "+status.ifBlank{"请核对方向"}
             !e.matched || e.misses>0->"正在匹配路线"
             direction.warning->"请核对方向"
-            else->(if(imperial)"%.2f mi".format(e.gap/scale) else meters(e.gap))+"  "+e.next.action+"  "+e.next.road.take(15)
+            else->e.guidance().prompt(imperial)
         }
         val title=if(paused)"黑骑  ·  $dist" else "$speed $unit/h    ·    $dist"
         return Notification.Builder(this,"ride")
@@ -318,11 +318,11 @@ class Trip:Service(),LocationListener{
         off=false
         if(!busy)status=""
         val turn=e.next
-        val stage=when{e.arrived->0;e.gap<=35->1;e.gap<=160->2;else->3}
+        val stage=when{e.arrived->0;e.gap<=TURN_NEAR->1;e.gap<=160->2;else->3}
         val token="${turn.i}-$stage"
         if(stage<3 && spoken!=token){
             log("cue");spoken=token
-            say(if(e.arrived)"已到达终点附近" else "前方${meters(e.gap)}，${turn.action} ${turn.road.take(15)}")
+            say(e.guidance().prompt(false))
         }
     }
     fun replan(){

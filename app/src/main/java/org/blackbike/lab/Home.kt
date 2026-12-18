@@ -941,6 +941,11 @@ open class Home:Activity(){
 class Records:Home()
 class Details:Home()
 class Meter(ctx:Context,val demo:Boolean,private val palette:Palette):View(ctx){
+    private val demoEngine by lazy{
+        val points=listOf(Pt(0.0,0.0),Pt(0.0,100/111320.0),Pt(0.001,100/111320.0))
+        NavEngine(Track(points,listOf(Cue(1,"右转","滨河路")),Place("模拟",points.last())))
+    }
+    private val guideView=GuideView(palette)
     private val heightReader=MeterHeight(ctx.applicationContext)
     var standby:Location?=null
     var gpsText="正在准备定位"
@@ -968,7 +973,6 @@ class Meter(ctx:Context,val demo:Boolean,private val palette:Palette):View(ctx){
         val fix=(if(trip==null)standby else trip.last)?.takeIf{it.fresh()}
         val e=trip?.engine
         val ok=demo || fix!=null && e!=null && e.matched && e.misses==0
-        val turn=if(demo)"右转" else e?.next?.action.orEmpty()
         val bearing=if(demo)25.0 else if(fix!=null)trip?.gpsBearing else null
         val heading=bearing ?: compass.magnetic?.let{(it+(trip?.declination?:0.0)+360)%360}
         val target=if(demo)35.0 else if(ok)e?.forwardBearing() else null
@@ -984,7 +988,6 @@ class Meter(ctx:Context,val demo:Boolean,private val palette:Palette):View(ctx){
             else->"路线偏"+(if(delta>0)"右" else "左")+kotlin.math.abs(delta).toInt()+"°"
         }
 
-        val close=demo || ok && e!=null && e.gap<200
         val sp=if(demo)"23.6" else speedText(fix?.let{if(it.hasSpeed())it.speed*3.6*factor else 0.0})
         val nav=demo || e!=null
         fun rule(x:Float,y:Float,x2:Float,y2:Float){
@@ -1039,16 +1042,9 @@ class Meter(ctx:Context,val demo:Boolean,private val palette:Palette):View(ctx){
                 line("请停车后查看路线",270,16,gray)
             }
             else->{
-                val arrow=when{
-                    turn.contains("头") || turn.contains("折返")->"↶"
-                    turn.contains("左")->if(turn.contains("靠") || turn.contains("前"))"↖" else "↰"
-                    turn.contains("右")->if(turn.contains("靠") || turn.contains("前"))"↗" else "↱"
-                    turn=="终点"->"◎"
-                    else->"↑"
-                }
-                line(if(close)arrow else "↑",if(close)198 else 171,if(close)108 else 80,green)
-                line(if(demo)"120 米" else dist(e!!.gap),if(close)263 else 215,if(close)54 else 40)
-                line((if(close)"" else "之后  ")+turn+"  "+(if(demo)"滨河路" else e!!.next.road.take(13)),if(close)306 else 260,21)
+                val engine=if(demo)demoEngine else e!!
+                val guide=engine.guidance()
+                guideView.draw(c,guide,engine.track.sketch(engine.progress,guide),miles,::line)
             }
         }
         line(sp,if(nav)416 else 373,if(nav)94 else 125)

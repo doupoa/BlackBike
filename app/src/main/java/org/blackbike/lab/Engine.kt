@@ -91,17 +91,18 @@ fun meters(v:Double)=if(v>=1000) "%.2f km".format(Locale.US,v/1000) else "${v.ro
 
 // Clockwise from true north. Positive delta means the target is to the right.
 fun angleDelta(target:Double,heading:Double)=((target-heading)%360+540)%360-180
+fun Track.pointAt(distance:Double):Pt{
+    val d=distance.coerceIn(0.0,sum.last())
+    val r=sum.binarySearch(d)
+    if(r>=0)return pts[r]
+    val i=(-r-1).coerceIn(1,pts.lastIndex)
+    val a=pts[i-1];val b=pts[i]
+    val t=(d-sum[i-1])/(sum[i]-sum[i-1]).coerceAtLeast(0.01)
+    return Pt(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t)
+}
 fun NavEngine.forwardBearing():Double?{
     if(!matched || arrived || misses>0 || left<15)return null
-    fun at(d:Double):Pt{
-        val r=track.sum.binarySearch(d)
-        if(r>=0)return track.pts[r]
-        val i=(-r-1).coerceIn(1,track.pts.lastIndex)
-        val a=track.pts[i-1];val b=track.pts[i]
-        val t=(d-track.sum[i-1])/(track.sum[i]-track.sum[i-1]).coerceAtLeast(0.01)
-        return Pt(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t)
-    }
-    val a=at(progress);val b=at(progress+min(24.0,left))
+    val a=track.pointAt(progress);val b=track.pointAt(progress+min(24.0,left))
     return if(a.dist(b)<6)null else (a.heading(b)+360)%360
 }
 class DirectionCheck{
