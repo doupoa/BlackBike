@@ -16,6 +16,11 @@ fun checkNavigation(){
     check(direction.warning)
     val end=Place("测试",Pt(116.002,39.002))
     val track=Amap.decode(mock,end)
+    val marked=Amap.decode(JSONObject(mock.toString()).apply{
+        getJSONObject("route").getJSONArray("paths").getJSONObject(0).getJSONArray("steps")
+            .getJSONObject(0).getJSONObject("navi").put("walk_type","1")
+    },end)
+    check(marked.crossings==listOf(0..1) && marked.cues.first().action=="人行横道")
     val e=NavEngine(track)
     e.feed(Pt(116.0,39.001),6.0)
     check(e.next.action=="右转" && e.gap in 108.0..114.0)

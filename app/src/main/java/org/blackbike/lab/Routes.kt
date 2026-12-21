@@ -10,10 +10,12 @@ fun mergeLegs(legs:List<Track>):Track{
     val pts=ArrayList<Pt>()
     val cues=ArrayList<Cue>()
     val vias=ArrayList<Via>()
+    val crossings=mutableListOf<IntRange>()
     for((i,leg) in legs.withIndex()){
         val end=requireNotNull(leg.dest)
         val overlap=pts.isNotEmpty() && pts.last().dist(leg.pts.first())<1.0
         val offset=pts.size-if(overlap)1 else 0
+        for(r in leg.crossings)crossings+=(r.first+offset)..(r.last+offset)
         pts.addAll(if(overlap)leg.pts.drop(1) else leg.pts)
         for(c in leg.cues.dropLast(1))if(c.i>0)cues.add(c.copy(i=c.i+offset))
         vias.addAll(leg.vias.map{it.copy(index=it.index+offset)})
@@ -22,7 +24,7 @@ fun mergeLegs(legs:List<Track>):Track{
             cues.add(Cue(pts.lastIndex,"途经点",end.name.substringBefore(" · ")))
         }
     }
-    return Track(pts,cues,legs.last().dest,vias)
+    return Track(pts,cues,legs.last().dest,vias,crossings)
 }
 
 // Map requests contain only the centre and zoom. Draw full-resolution paths locally.
@@ -77,6 +79,7 @@ fun Track.reroute(start:Pt,next:Via?,plan:(Pt,Place)->Track):Track{
     require(first.dest==next.place && next in vias)
     val tail=Track(pts.subList(next.index,pts.size),
         cues.filter{it.i>next.index}.map{it.copy(i=it.i-next.index)},dest,
-        vias.filter{it.index>next.index}.map{it.copy(index=it.index-next.index)})
+        vias.filter{it.index>next.index}.map{it.copy(index=it.index-next.index)},
+        crossings.filter{it.first>=next.index}.map{(it.first-next.index)..(it.last-next.index)})
     return mergeLegs(listOf(first,tail))
 }

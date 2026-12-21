@@ -914,8 +914,7 @@ open class Home:Activity(){
             }
             if(pts.size>=2){
                 block(routeImage(vault.key(),unit!=1000.0){historyLine(data)},dp(255))
-                chart("速度  ·  $u/h",pts.map{it.sec.toDouble() to it.speed*3600/unit})
-                chart("GPS 高度  ·  "+if(unit==1000.0)"m" else "ft",pts.mapNotNull{s->s.altitude?.let{s.sec.toDouble() to it*(if(unit==1000.0)1.0 else 3.28084)}})
+                block(RideChart(this,data,palette,unit!=1000.0),dp(258))
                 chart("坡度  ·  %",data.grades(),false)
             }else label("有效定位点不足")
             val split=stack()
@@ -983,9 +982,7 @@ class Meter(ctx:Context,val demo:Boolean,private val palette:Palette):View(ctx){
 
         val info=when{
             delta==null->if(compass.low && heading==null)"远离磁吸支架" else "手机顶部朝前"
-            kotlin.math.abs(delta)>=145->if(bearing==null)"朝向相反" else "可能逆向"
-            kotlin.math.abs(delta)<15->"方向一致"
-            else->"路线偏"+(if(delta>0)"右" else "左")+kotlin.math.abs(delta).toInt()+"°"
+            else->directionText(delta,bearing!=null)
         }
 
         val sp=if(demo)"23.6" else speedText(fix?.let{if(it.hasSpeed())it.speed*3.6*factor else 0.0})
@@ -1044,7 +1041,7 @@ class Meter(ctx:Context,val demo:Boolean,private val palette:Palette):View(ctx){
             else->{
                 val engine=if(demo)demoEngine else e!!
                 val guide=engine.guidance()
-                guideView.draw(c,guide,engine.track.sketch(engine.progress,guide),miles,::line)
+                guideView.draw(c,guide,engine.track.sketch(engine.progress,guide,heading),miles,::line)
             }
         }
         line(sp,if(nav)416 else 373,if(nav)94 else 125)

@@ -50,14 +50,26 @@ class GuideView(private val colors:Palette){
             for(i in from+1..to)path.lineTo(p[i].x.toFloat(),p[i].y.toFloat())
             stroke(c,color,8f)
         }
-        trace(k,p.lastIndex,if(near)colors.accent else colors.secondary)
-        trace(0,k,colors.accent)
+        val rider=sketch.rider
+        trace(0,rider,colors.tick)
+        trace(rider,p.lastIndex,colors.accent)
+        if(!near && k>rider)trace(k,p.lastIndex,colors.secondary)
+        for((a,b) in sketch.stripes){
+            path.rewind();path.moveTo(a.x.toFloat(),a.y.toFloat())
+            path.lineTo(b.x.toFloat(),b.y.toFloat())
+            stroke(c,colors.main,2f)
+        }
         brush.style=Paint.Style.FILL;brush.color=colors.main
         c.drawCircle(p[k].x.toFloat(),p[k].y.toFloat(),7f,brush)
         brush.color=Color.BLACK
         c.drawCircle(p[k].x.toFloat(),p[k].y.toFloat(),3f,brush)
-        // The only arrow on a preview is the rider, pointing along the approach.
-        c.save();c.translate(p.first().x.toFloat(),p.first().y.toFloat())
+        c.save();c.translate(p[rider].x.toFloat(),p[rider].y.toFloat())
+        if(sketch.rotation==null){
+            c.drawCircle(0f,0f,11f,brush)
+            brush.color=colors.accent;c.drawCircle(0f,0f,7f,brush)
+            c.restore();return
+        }
+        c.rotate(sketch.rotation)
         path.rewind();path.moveTo(0f,-16f);path.lineTo(12f,10f)
         path.lineTo(0f,5f);path.lineTo(-12f,10f);path.close()
         stroke(c,Color.BLACK,5f);fill(c,colors.accent)

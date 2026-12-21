@@ -26,6 +26,8 @@ fun main(){
     val b=SessionStore(dir)
     check(b.read()==s)
     check(b.readRoute()!!.let{it.dest==track.dest && it.pts==points && it.cues==track.cues})
+    a.saveRoute(Track(points,track.cues,track.dest,crossings=listOf(0..1)))
+    check(b.readRoute()!!.crossings==listOf(0..1))
     check(b.close(s))
     val f=File(dir,"trip-880.csv")
     val end=f.lastSample()!!

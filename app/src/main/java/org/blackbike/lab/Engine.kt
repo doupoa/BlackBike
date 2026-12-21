@@ -25,7 +25,8 @@ data class Pt(val x:Double,val y:Double){
 }
 data class Cue(val i:Int,val action:String,val road:String="")
 data class Place(val name:String,val p:Pt)
-class Track(val pts:List<Pt>, turns:List<Cue> = emptyList(),val dest:Place?=null,val vias:List<Via> = emptyList()){
+class Track(val pts:List<Pt>, turns:List<Cue> = emptyList(),val dest:Place?=null,val vias:List<Via> = emptyList(),
+            val crossings:List<IntRange> = emptyList()){
     val sum=DoubleArray(pts.size)
     val cues=mutableListOf<Cue>()
     init{
@@ -102,7 +103,10 @@ fun Track.pointAt(distance:Double):Pt{
 }
 fun NavEngine.forwardBearing():Double?{
     if(!matched || arrived || misses>0 || left<15)return null
-    val a=track.pointAt(progress);val b=track.pointAt(progress+min(24.0,left))
+    // Do not steer across the corner before reaching the turn.
+    val ahead=min(18.0,min(left,gap))
+    if(ahead<6)return null
+    val a=track.pointAt(progress);val b=track.pointAt(progress+ahead)
     return if(a.dist(b)<6)null else (a.heading(b)+360)%360
 }
 class DirectionCheck{

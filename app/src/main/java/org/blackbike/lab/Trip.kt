@@ -317,12 +317,14 @@ class Trip:Service(),LocationListener{
         if(e.misses>0)return
         off=false
         if(!busy)status=""
-        val turn=e.next
-        val stage=when{e.arrived->0;e.gap<=TURN_NEAR->1;e.gap<=160->2;else->3}
+        val guide=e.guidance()
+        if(guide.onCrossing)return
+        val turn=guide.cue
+        val stage=when{e.arrived->0;guide.near->1;guide.gap<=160->2;else->3}
         val token="${turn.i}-$stage"
         if(stage<3 && spoken!=token){
             log("cue");spoken=token
-            say(e.guidance().prompt(false))
+            say(guide.prompt(false))
         }
     }
     fun replan(){

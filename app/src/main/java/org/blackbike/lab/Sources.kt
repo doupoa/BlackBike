@@ -108,22 +108,29 @@ object Amap{
         val paths=data.optJSONObject("route")?.optJSONArray("paths")
         val steps=paths?.optJSONObject(0)?.optJSONArray("steps")?:throw Problem("未找到骑行路线，请换个起终点")
         val pts=ArrayList<Pt>();val cues=ArrayList<Cue>()
+        val crossings=mutableListOf<IntRange>()
         for(i in 0 until steps.length()){
             val s=steps.getJSONObject(i)
             val poly=s.optString("polyline").trim(';',' ')
             if(poly.isBlank())throw Problem("高德未返回完整路线坐标")
+            var start=-1
             for(v in poly.split(";")){
                 val p=parsePoint(v)
                 if(pts.isEmpty() || pts.last().dist(p)>0.2)pts.add(p)
+                if(start<0)start=pts.lastIndex
             }
             val nav=s.optJSONObject("navi")
+            if(nav?.optInt("walk_type")==1 && start>=0 && start<pts.lastIndex){
+                crossings+=start..pts.lastIndex
+                if(cues.lastOrNull()?.i!=start)cues.add(Cue(start,"人行横道"))
+            }
             val hint=s.optString("instruction")
             val action=nav?.optString("action").orEmpty().takeUnless{it in listOf("","[]","null","无基本导航动作")}
                 ?:Regex("向左前方行驶|向右前方行驶|右转|左转|靠右|靠左|掉头|调头|直行").find(hint)?.value.orEmpty()
             val road=steps.optJSONObject(i+1)?.optString("road_name").orEmpty().replace("[]","")
             if(action.isNotBlank() && action!="直行" && !action.contains("到达"))cues.add(Cue(pts.lastIndex,action,road))
         }
-        return Track(pts,cues,end)
+        return Track(pts,cues,end,crossings=crossings)
     }
 }
 fun readGpx(ctx:Context,uri:Uri):Track{
