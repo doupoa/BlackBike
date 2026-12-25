@@ -760,6 +760,14 @@ open class Home:Activity(){
         }
         block(header)
         label(tr("骑行码表、GPX 跟骑与语音导航","Cycling computer, GPX routes and voice navigation"))
+        val repo="https://github.com/doupoa/BlackBike"
+        button(repo.removePrefix("https://")){
+            try{
+                startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(repo)))
+            }catch(_:android.content.ActivityNotFoundException){
+                message(tr("请在浏览器打开 $repo","Open $repo in a browser"))
+            }
+        }
         fun section(title:String,body:String){
             block(stack().apply{
                 addView(txt(title,17,mint))
@@ -783,6 +791,7 @@ open class Home:Activity(){
                     .setPositiveButton(tr("关闭","Close"),null).show()
             }
         }
+        license("BlackBike · MIT","BlackBike-LICENSE.txt")
         license("Kotlin stdlib ${KotlinVersion.CURRENT} · Apache 2.0","Apache-2.0.txt")
         license("Heroicons 2.2.0 · MIT","Heroicons-LICENSE.txt")
     }

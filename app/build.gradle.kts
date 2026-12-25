@@ -9,7 +9,7 @@ android {
         applicationId = "org.blackbike.lab"
         minSdk = 30
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.7.4"
+        versionCode = 18
+        versionName = "1.0.0"
     }
 }
